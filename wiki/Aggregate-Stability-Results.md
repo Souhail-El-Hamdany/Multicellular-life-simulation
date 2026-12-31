@@ -12,7 +12,6 @@ mechanical stress or energy starvation — breaks them apart?
 - New instrumentation: `max_bond_stretch`, `stress_detachments`,
   `starvation_detachments` CSV columns; `detachments` split by cause.
 - Runner: `experiments/aggregate_stability/run_sweeps.py`;
-  analyzer: `experiments/aggregate_stability/analyze.py`;
   raw CSVs: `exp/aggregate_stability/` (git-ignored).
 - Metrics are run-level aggregates over the CSV time series; "multi_late"
   is the mean `multicellular` count over the second half of the run.
@@ -113,5 +112,4 @@ All values are means over 5 seeds. `det` = `detachments` (broken bonds);
 
 ```powershell
 python experiments/aggregate_stability/run_sweeps.py --jobs 8   # ~75 min on 8 cores
-python experiments/aggregate_stability/analyze.py
 ```

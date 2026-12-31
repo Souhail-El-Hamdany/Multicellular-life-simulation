@@ -264,7 +264,7 @@ Observations (not conclusions):
 
 ### Phase 4.3 experiment — aggregate stability sweep
 
-Setup: 15 conditions × 5 seeds × 36,000 ticks (600 sim-s), one variable per condition — adhesion-strength founder range (×0/×0.5/×2), adhesion-range founder range, division-probability founder range, adhesion upkeep cost, and bond-break threshold. New runtime knobs: `--gene-range NAME MIN MAX`, `--adhesion-cost F`, `--bond-break-threshold F`. New CSV columns: `max_bond_stretch`, `stress_detachments`, `starvation_detachments`. Full protocol, tables, and interpretation: [wiki/Phase4-Step3-Aggregate-Stability.md](wiki/Phase4-Step3-Aggregate-Stability.md) and [wiki/Aggregate-Stability-Results.md](wiki/Aggregate-Stability-Results.md); runner/analyzer: `experiments/aggregate_stability/`.
+Setup: 15 conditions × 5 seeds × 36,000 ticks (600 sim-s), one variable per condition — adhesion-strength founder range (×0/×0.5/×2), adhesion-range founder range, division-probability founder range, adhesion upkeep cost, and bond-break threshold. New runtime knobs: `--gene-range NAME MIN MAX`, `--adhesion-cost F`, `--bond-break-threshold F`. New CSV columns: `max_bond_stretch`, `stress_detachments`, `starvation_detachments`. Full protocol, tables, and interpretation: [wiki/Phase4-Step3-Aggregate-Stability.md](wiki/Phase4-Step3-Aggregate-Stability.md) and [wiki/Aggregate-Stability-Results.md](wiki/Aggregate-Stability-Results.md); runner: `experiments/aggregate_stability/run_sweeps.py`.
 
 Observations (not conclusions):
 
