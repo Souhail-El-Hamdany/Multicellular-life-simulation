@@ -35,7 +35,7 @@ namespace MulticellConfig {
 	inline constexpr float OFFSPRING_ENERGY = 30.0f;
 	inline constexpr int MAX_POPULATION = 100;
 	inline constexpr float REPRODUCTION_COOLDOWN = 5.0f;
-	inline float MUTATION_RATE = 0.25f; // per-gene probability per reproduction; runtime-settable for experiments
+	inline float MUTATION_RATE = 0.05f; // per-gene probability per reproduction; runtime-settable for experiments
 
 	inline constexpr float LIGHT_LEVEL = 1.0f;
 	inline constexpr float PRODUCER_ENERGY_PER_LIGHT_UNIT = 0.5f;
@@ -45,4 +45,22 @@ namespace MulticellConfig {
 
 	inline constexpr float GENOME_METABOLISM_MIN = 0.1f;
 	inline constexpr float GENOME_METABOLISM_MAX = 1.0f;
+
+	inline constexpr float stiffness = 1.0f;
+
+	inline constexpr float ANCHOR_SPRING_K = 2.0f;
+	inline constexpr float OFFSET_DAMPING = 4.0f;
+	inline constexpr float MAX_CELL_OFFSET = 24.0f;
+	
+	inline float ADHESION_MAINTENANCE_RATE = 0.1f; // runtime-settable for experiments
+	inline float BOND_BREAK_THRESHOLD = 2.5f;      // runtime-settable for experiments
+	inline constexpr float STRETCH_SMOOTHING = 0.2f;
+	inline constexpr float REST_LENGTH_SCALE = 4.0f; // adhesionRange gene -> world-unit bond reach
+	inline constexpr float MIN_REST_LENGTH = 1.0f;
+	inline constexpr float MAX_REST_LENGTH = 32.0f;
+	inline constexpr float DIVISION_COOLDOWN = 2.0f;
+
+	inline constexpr int MAX_CELL_COUNT = 8;
+	inline constexpr float MIN_DIVISION_CELL_ENERGY = 50.0f;
+	inline constexpr float ENERGY_TRANSFER_FRACTION = 0.5f;
 }

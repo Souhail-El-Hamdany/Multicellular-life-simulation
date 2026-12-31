@@ -264,8 +264,9 @@ void testMetabolismAndMortality() {
 	survivor->getCells()[0]->setEnergy(50.0f);
 	survivor->update(dt, emptyWorld);
 	check(survivor->isAlive(), "organism: survives metabolism with sufficient energy");
+	const float survivorRadius = survivor->getCells()[0]->getRadius();
 	check(std::fabs(survivor->getTotalEnergy() -
-		(50.0f - MulticellConfig::CELL_METABOLISM_RATE * dt)) < 0.001f,
+		(50.0f - MulticellConfig::CELL_METABOLISM_RATE * dt * survivorRadius)) < 0.001f,
 		"organism: metabolism reduces energy once per tick");
 
 	World world(800.0f, 800.0f);
@@ -379,7 +380,11 @@ bool traitsEqual(const CellTraits& a, const CellTraits& b) {
 		std::fabs(a.motorPct - b.motorPct) < 0.0001f &&
 		std::fabs(a.senseRange - b.senseRange) < 0.0001f &&
 		std::fabs(a.FOV - b.FOV) < 0.0001f &&
-		std::fabs(a.metabolismRate - b.metabolismRate) < 0.0001f;
+		std::fabs(a.metabolismRate - b.metabolismRate) < 0.0001f &&
+		std::fabs(a.adhesionStrength - b.adhesionStrength) < 0.0001f &&
+		std::fabs(a.adhesionRange - b.adhesionRange) < 0.0001f &&
+		std::fabs(a.divisionProbability - b.divisionProbability) < 0.0001f &&
+		std::fabs(a.divisionCost - b.divisionCost) < 0.0001f;
 }
 
 std::unique_ptr<Organism> makeOrganismWithTraits(Vec2 position,
@@ -448,7 +453,8 @@ void testGenomeTraitsAndMutation() {
 	check(std::fabs(cell->getRadius() - 2.5f) < 0.001f,
 		"traits: cell radius inherited from genome");
 	check(cell->canConsume(), "traits: consumerPct > 0 enables consumption");
-	check(std::fabs(cell->metabolize(1.0f) - customGenome.primaryTraits().metabolismRate) < 0.001f,
+	check(std::fabs(cell->metabolize(1.0f) -
+		customGenome.primaryTraits().metabolismRate * customGenome.primaryTraits().radius) < 0.001f,
 		"traits: cell metabolize uses trait rate");
 
 	CellTraits noConsumerTraits = customGenome.primaryTraits();
@@ -491,8 +497,14 @@ void testGenomeTraitsAndMutation() {
 	worldB.addOrganism(std::move(parentB));
 	Organism* parentPtrA = worldA.getOrganisms()[0].get();
 	Organism* parentPtrB = worldB.getOrganisms()[0].get();
+	// Rate 1.0 guarantees every gene is a mutation candidate; at the default
+	// rate a child can inherit an unchanged genome (~coin flip), making the
+	// "differs from parent" check flaky.
+	const float savedMutationRate = MulticellConfig::MUTATION_RATE;
+	MulticellConfig::MUTATION_RATE = 1.0f;
 	parentPtrA->createOffspring(worldA);
 	parentPtrB->createOffspring(worldB);
+	MulticellConfig::MUTATION_RATE = savedMutationRate;
 	worldA.update(dt);
 	worldB.update(dt);
 	check(worldA.getOrganisms().size() == 2 && worldB.getOrganisms().size() == 2,
@@ -762,7 +774,7 @@ void testProducerEnergy() {
 	Cell producer(Vec2(0.0f, 0.0f), traits);
 	producer.setEnergy(50.0f);
 
-	const float expectedGain = 100.0f * dt * 1.0f *
+	const float expectedGain = 100.0f * dt * 1.0f * traits.radius * traits.radius *
 		MulticellConfig::PRODUCER_ENERGY_PER_LIGHT_UNIT / 100.0f;
 	const float gained = producer.produceEnergy(dt, 1.0f);
 	check(std::fabs(gained - expectedGain) < 0.0001f &&
@@ -838,11 +850,12 @@ void testEnergyAccounting() {
 	}
 	const MulticellStats stats = world.getStats();
 
-	const float expectedPerTick = 100.0f * dt * 1.0f *
+	const float cellRadius = genome.primaryTraits().radius;
+	const float expectedPerTick = 100.0f * dt * 1.0f * cellRadius * cellRadius *
 		MulticellConfig::PRODUCER_ENERGY_PER_LIGHT_UNIT / 100.0f;
 	check(std::fabs(stats.energyProduced - expectedPerTick * 60.0f) < 0.01f,
 		"flux: light production accumulates over interval");
-	check(std::fabs(stats.energyMetabolized - 0.5f * dt * 60.0f) < 0.01f,
+	check(std::fabs(stats.energyMetabolized - 0.5f * dt * cellRadius * 60.0f) < 0.01f,
 		"flux: metabolism burn accumulates over interval");
 	check(stats.energyConsumed == 0.0f, "flux: no consumption without consumers");
 
@@ -851,6 +864,373 @@ void testEnergyAccounting() {
 	const MulticellStats afterReset = world.getStats();
 	check(afterReset.energyProduced < stats.energyProduced,
 		"flux: counters reset between intervals");
+}
+
+std::unique_ptr<Organism> makeTwoCellOrganism(Vec2 position, const Genome& genome = Genome()) {
+	Genome copy = genome;
+	copy.cellTraits.resize(2);
+	return std::make_unique<Organism>(position, 0.0f, copy);
+}
+
+void bondCells(Cell* a, Cell* b, float restLength = 8.0f) {
+	a->getBonds().push_back(Bond{ b->getCellId(), 1.0f, restLength, 0.0f });
+	b->getBonds().push_back(Bond{ a->getCellId(), 1.0f, restLength, 0.0f });
+}
+
+void testBondAdhesion() {
+	std::cout << "-- Bond adhesion, breaking, and culling --" << std::endl;
+	constexpr float dt = 1.0f / 60.0f;
+
+	// World stamps unique cell/organism IDs on insertion.
+	World idWorld(800.0f, 800.0f);
+	idWorld.reset(3u);
+	auto idOrg = makeTwoCellOrganism(Vec2(400.0f, 400.0f));
+	idOrg->getCells()[0]->setPolarCoords(Vec2(0.0f, 6.0f));
+	idOrg->getCells()[1]->setPolarCoords(Vec2(3.0f, 6.0f));
+	idWorld.addOrganism(std::move(idOrg));
+	Organism* stamped = idWorld.getOrganisms().back().get();
+	Cell* idA = stamped->getCells()[0].get();
+	Cell* idB = stamped->getCells()[1].get();
+	check(idA->getCellId() != 0 && idB->getCellId() != 0 && idA->getCellId() != idB->getCellId(),
+		"bonds: world assigns unique nonzero cell IDs");
+	check(stamped->getOrganismId() != 0 &&
+		idA->getOrganismId() == stamped->getOrganismId() &&
+		idB->getOrganismId() == stamped->getOrganismId(),
+		"bonds: organism and member cells share organism ID");
+
+	// Stretch break: offset beyond BOND_BREAK_STRETTH removes the bond.
+	World stretchWorld(800.0f, 800.0f);
+	stretchWorld.reset(4u);
+	auto stretchOrg = makeTwoCellOrganism(Vec2(400.0f, 400.0f));
+	stretchOrg->getCells()[0]->setPolarCoords(Vec2(0.0f, 6.0f));
+	stretchOrg->getCells()[1]->setPolarCoords(Vec2(3.0f, 6.0f));
+	stretchWorld.addOrganism(std::move(stretchOrg));
+	Organism* agg = stretchWorld.getOrganisms().back().get();
+	Cell* cellA = agg->getCells()[0].get();
+	Cell* cellB = agg->getCells()[1].get();
+	bondCells(cellA, cellB);
+	cellA->setEnergy(20.0f);
+	cellB->setEnergy(20.0f);
+	cellA->setDynamicOffset(Vec2(60.0f, 0.0f)); // 60 / restLength 8 = 7.5x stretch
+
+	stretchWorld.update(dt);
+	MulticellStats stretchStats = stretchWorld.getStats();
+	check(cellA->getBonds().empty() && cellB->getBonds().empty(),
+		"bonds: overstretched bond removed from both cells");
+	check(stretchStats.detachments == 1 && stretchStats.totalBondCount == 0,
+		"bonds: detachment counted in stats");
+	check(stretchStats.stressDetachments == 1 && stretchStats.starvationDetachments == 0,
+		"bonds: overstretched break counted as stress detachment");
+
+	// Starvation break: adhesion upkeep drains the last energy; bond cuts
+	// while the cell is still alive (mortality handles it next tick).
+	World starveWorld(800.0f, 800.0f);
+	starveWorld.reset(5u);
+	auto starveOrg = makeTwoCellOrganism(Vec2(400.0f, 400.0f));
+	starveOrg->getCells()[0]->setPolarCoords(Vec2(0.0f, 6.0f));
+	starveOrg->getCells()[1]->setPolarCoords(Vec2(3.0f, 6.0f));
+	starveWorld.addOrganism(std::move(starveOrg));
+	Organism* starving = starveWorld.getOrganisms().back().get();
+	Cell* poor = starving->getCells()[0].get();
+	Cell* rich = starving->getCells()[1].get();
+	bondCells(poor, rich);
+	rich->setEnergy(20.0f);
+	// metabolism costs 0.5*dt*4 = 0.0333; adhesion costs 0.1*1.0*dt = 0.00167.
+	// Energy above metabolism but below metabolism+adhesion leaves the cell
+	// at exactly 0 after upkeep, triggering the starvation break.
+	poor->setEnergy(0.034f);
+
+	starveWorld.update(dt);
+	check(poor->getBonds().empty() && rich->getBonds().empty(),
+		"bonds: starvation break removes bond from both cells");
+	check(starveWorld.getStats().detachments == 1,
+		"bonds: starvation detachment counted");
+	check(starveWorld.getStats().starvationDetachments == 1 &&
+		starveWorld.getStats().stressDetachments == 0,
+		"bonds: zero-energy break counted as starvation detachment");
+	check(poor->getEnergy() <= 0.0f, "bonds: starving cell energy exhausted by upkeep");
+
+	// Dead-cell cleanup: killing a bonded cell strips the reference from
+	// the survivor without counting a detachment.
+	World deadWorld(800.0f, 800.0f);
+	deadWorld.reset(6u);
+	auto deadOrg = makeTwoCellOrganism(Vec2(400.0f, 400.0f));
+	deadOrg->getCells()[0]->setPolarCoords(Vec2(0.0f, 6.0f));
+	deadOrg->getCells()[1]->setPolarCoords(Vec2(3.0f, 6.0f));
+	deadWorld.addOrganism(std::move(deadOrg));
+	Organism* doomed = deadWorld.getOrganisms().back().get();
+	Cell* survivor = doomed->getCells()[0].get();
+	Cell* victim = doomed->getCells()[1].get();
+	bondCells(survivor, victim);
+	survivor->setEnergy(40.0f);
+	victim->die();
+
+	deadWorld.update(dt);
+	check(doomed->getCellCount() == 1 && survivor->getBonds().empty(),
+		"bonds: dead cell culled and bond reference stripped");
+	check(deadWorld.getStats().detachments == 0 &&
+		deadWorld.getStats().totalBondCount == 0,
+		"bonds: culling is not counted as detachment");
+}
+
+Organism* setupBondedPair(World& world, Vec2 position, const Genome& genome = Genome()) {
+	auto org = makeTwoCellOrganism(position, genome);
+	org->getCells()[0]->setPolarCoords(Vec2(0.0f, 6.0f));
+	org->getCells()[1]->setPolarCoords(Vec2(3.0f, 6.0f));
+	world.addOrganism(std::move(org));
+	Organism* agg = world.getOrganisms().back().get();
+	bondCells(agg->getCells()[0].get(), agg->getCells()[1].get());
+	return agg;
+}
+
+void testBondDynamics() {
+	std::cout << "-- Bond dynamics: conservation, restoring, cost, determinism --" << std::endl;
+	constexpr float dt = 1.0f / 60.0f;
+
+	// Bond/repulsion/anchor forces are internal: mirrored offsets on equal-mass
+	// cells must produce zero net momentum change.
+	World consWorld(800.0f, 800.0f);
+	consWorld.reset(7u);
+	Organism* pair = setupBondedPair(consWorld, Vec2(400.0f, 400.0f));
+	Cell* consA = pair->getCells()[0].get();
+	Cell* consB = pair->getCells()[1].get();
+	consA->setEnergy(20.0f);
+	consB->setEnergy(20.0f);
+	consA->setDynamicOffset(Vec2(5.0f, 0.0f));
+	consB->setDynamicOffset(Vec2(-5.0f, 0.0f));
+	consWorld.update(dt);
+	check((consA->getOffsetVelocity() + consB->getOffsetVelocity()).length() < 0.001f,
+		"bonds: internal forces conserve momentum");
+
+	// Anchor spring + damping decay a displaced offset back toward the slot.
+	// The relaxation timescale is ~30 sim-seconds, so run enough ticks; a
+	// non-consuming, metabolism-free cell keeps the test isolated.
+	World anchorWorld(800.0f, 800.0f);
+	anchorWorld.reset(8u);
+	Genome anchorGenome;
+	anchorGenome.primaryTraits().consumerPct = 0.0f;
+	anchorGenome.primaryTraits().metabolismRate = 0.0f;
+	auto solo = std::make_unique<Organism>(Vec2(400.0f, 400.0f), 0.0f, anchorGenome);
+	solo->getCells()[0]->setEnergy(45.0f);
+	solo->getCells()[0]->setDynamicOffset(Vec2(10.0f, 0.0f));
+	anchorWorld.addOrganism(std::move(solo));
+	Organism* anchorAgg = anchorWorld.getOrganisms().back().get();
+	Cell* soloCell = anchorAgg->getCells()[0].get();
+	for (int i = 0; i < 6000; ++i) {
+		anchorWorld.update(dt);
+		if (i % 500 == 499) {
+			anchorAgg->setAge(0.0f); // MAX_AGE_SECONDS would kill it mid-test
+		}
+	}
+	check(soloCell->getDynamicOffset().length() < 2.0f,
+		"bonds: anchor spring restores displaced offset");
+
+	// Adhesion upkeep burns actual energy; the flux reports the partial
+	// payment when a cell cannot cover the full cost.
+	World fluxWorld(800.0f, 800.0f);
+	fluxWorld.reset(9u);
+	// Non-consuming cells: world.update spawns food, and eaters would refill
+	// the starved cell's energy before we can check the flux.
+	Genome noEatGenome;
+	noEatGenome.cellTraits.resize(2);
+	for (auto& traits : noEatGenome.cellTraits) {
+		traits.consumerPct = 0.0f;
+	}
+	Organism* fluxPair = setupBondedPair(fluxWorld, Vec2(400.0f, 400.0f), noEatGenome);
+	Cell* poor = fluxPair->getCells()[0].get();
+	Cell* rich = fluxPair->getCells()[1].get();
+	const float cellRadius = poor->getRadius();
+	const float metabCost = poor->getTraits().metabolismRate * dt * cellRadius;
+	const float adhCost = MulticellConfig::ADHESION_MAINTENANCE_RATE * dt; // strength 1
+	poor->setEnergy(0.034f);
+	rich->setEnergy(20.0f);
+	fluxWorld.update(dt);
+	const float expectedFlux = std::max(0.0f, 0.034f - metabCost) +
+		std::min(adhCost, 20.0f - metabCost);
+	check(std::fabs(fluxWorld.getStats().energyAdhesion - expectedFlux) < 0.0005f,
+		"bonds: adhesion flux reports actual burned energy");
+	check(poor->getEnergy() <= 0.0f, "bonds: starving cell energy exhausted by upkeep");
+	check(fluxWorld.getStats().detachments == 1, "bonds: partial payment leads to starvation break");
+
+	// Determinism: identical seeds and manual bond state give identical
+	// offsets and bond sets.
+	World detA(800.0f, 800.0f);
+	World detB(800.0f, 800.0f);
+	detA.reset(11u);
+	detB.reset(11u);
+	Organism* detPairA = setupBondedPair(detA, Vec2(400.0f, 400.0f));
+	Organism* detPairB = setupBondedPair(detB, Vec2(400.0f, 400.0f));
+	for (int w = 0; w < 2; ++w) {
+		Organism* agg = w == 0 ? detPairA : detPairB;
+		agg->getCells()[0]->setEnergy(20.0f);
+		agg->getCells()[1]->setEnergy(20.0f);
+		agg->getCells()[0]->setDynamicOffset(Vec2(3.0f, 1.0f));
+		agg->getCells()[1]->setDynamicOffset(Vec2(-3.0f, -1.0f));
+	}
+	for (int i = 0; i < 10; ++i) {
+		detA.update(dt);
+		detB.update(dt);
+	}
+	bool deterministic = true;
+	for (size_t c = 0; c < 2; ++c) {
+		const Vec2 offA = detPairA->getCells()[c]->getDynamicOffset();
+		const Vec2 offB = detPairB->getCells()[c]->getDynamicOffset();
+		deterministic = deterministic && std::fabs(offA.x - offB.x) < 0.0001f &&
+			std::fabs(offA.y - offB.y) < 0.0001f;
+	}
+	check(deterministic, "bonds: same seed produces identical offsets");
+
+	// maxBondStretch reports the tail of the stretch distribution: the
+	// mirrored offsets (6,2) apart over restLength 8 give raw stretch ~0.79.
+	const MulticellStats detStats = detA.getStats();
+	check(detStats.maxBondStretch > 0.1f && detStats.maxBondStretch <= 1.0f,
+		"bonds: maxBondStretch reports smoothed stretch tail");
+
+	// Anchor invariance: with no bonds or offsets, cell world position is
+	// organism position + rotated anchor, matching pre-Phase-4 behavior.
+	World invWorld(800.0f, 800.0f);
+	invWorld.reset(12u);
+	constexpr float invOrientation = 0.7f;
+	auto invOrg = std::make_unique<Organism>(Vec2(300.0f, 300.0f), invOrientation, Genome(),
+		Vec2(0.5f, 8.0f));
+	invOrg->getCells()[0]->setEnergy(45.0f);
+	invWorld.addOrganism(std::move(invOrg));
+	invWorld.update(dt);
+	Organism* invAgg = invWorld.getOrganisms().back().get();
+	Cell* invCell = invAgg->getCells()[0].get();
+	const Vec2 expectedPos = invAgg->getPosition() +
+		polarToCartesian(invCell->getPolarCoords(), invAgg->getOrientation());
+	check((invCell->getPosition() - expectedPos).length() < 0.001f,
+		"bonds: zero offset preserves anchor positioning");
+}
+
+Genome makeDivisionGenome(float divisionProbability, float divisionCost,
+	float adhesionStrength, size_t slots = 1) {
+	Genome genome;
+	genome.cellTraits.assign(slots, CellTraits{});
+	for (auto& traits : genome.cellTraits) {
+		traits.consumerPct = 0.0f;
+		traits.producerPct = 0.0f;
+		traits.storagePct = 0.0f;
+		traits.sensorPct = 0.0f;
+		traits.motorPct = 0.0f;
+		traits.metabolismRate = 0.0f;
+		traits.divisionProbability = divisionProbability;
+		traits.divisionCost = divisionCost;
+		traits.adhesionStrength = adhesionStrength;
+		traits.adhesionRange = 2.0f;
+	}
+	return genome;
+}
+
+void testCellDivision() {
+	std::cout << "-- Cell division and bond formation --" << std::endl;
+	constexpr float dt = 1.0f / 60.0f;
+
+	// Happy path: gates pass -> +1 cell, blueprint slot, unique ID, parent bond.
+	World divWorld(800.0f, 800.0f);
+	divWorld.reset(21u);
+	auto divOrg = std::make_unique<Organism>(Vec2(400.0f, 400.0f), 0.0f,
+		makeDivisionGenome(1.0f, 0.0f, 80.0f));
+	// 100 energy splits exactly in half; the MIN_DIVISION_CELL_ENERGY floor
+	// would otherwise mask the split by propping the parent up to 50.
+	divOrg->getCells()[0]->setEnergy(100.0f);
+	divWorld.addOrganism(std::move(divOrg));
+	Organism* agg = divWorld.getOrganisms().back().get();
+	Cell* parentCell = agg->getCells()[0].get();
+	const uint64_t parentId = parentCell->getCellId();
+	const float parentEnergyBefore = agg->getTotalEnergy();
+
+	// Drive performDivision directly: update() would also reproduce and burn
+	// REPRODUCTION_COST, masking the energy-conservation check.
+	check(agg->performDivision(0, divWorld), "division: performDivision succeeds");
+	check(agg->getCellCount() == 2, "division: cell divides when gates pass");
+	check(agg->getGenome().cellTraits.size() == 2,
+		"division: blueprint gains daughter slot");
+	check(divWorld.getStats().cellDivisions == 1, "division: counter incremented");
+
+	Cell* daughter = nullptr;
+	for (const auto& cell : agg->getCells()) {
+		if (cell->getCellId() != parentId) {
+			daughter = cell.get();
+		}
+	}
+	check(daughter != nullptr && daughter->getCellId() != 0 &&
+		daughter->getCellId() != parentId,
+		"division: daughter gets unique nonzero cell ID");
+	bool parentBonded = false;
+	for (const Bond& bond : parentCell->getBonds()) {
+		if (daughter && bond.otherCellId == daughter->getCellId()) {
+			parentBonded = true;
+		}
+	}
+	check(parentBonded, "division: daughter bonded to parent");
+	check(daughter && !daughter->getBonds().empty(), "division: bond stored symmetrically");
+	check(std::fabs(agg->getTotalEnergy() - parentEnergyBefore) < 0.001f,
+		"division: energy split conserves total when cost is zero");
+
+	// Cooldown: the next ticks cannot divide again (set by performDivision).
+	divWorld.update(dt);
+	divWorld.update(dt);
+	check(agg->getCellCount() == 2 && divWorld.getStats().cellDivisions == 1,
+		"division: cooldown blocks immediate re-division");
+
+	// Probability gate: divisionProbability = 0 never divides.
+	World noDivWorld(800.0f, 800.0f);
+	noDivWorld.reset(22u);
+	auto noDivOrg = std::make_unique<Organism>(Vec2(400.0f, 400.0f), 0.0f,
+		makeDivisionGenome(0.0f, 0.0f, 80.0f));
+	noDivOrg->getCells()[0]->setEnergy(90.0f);
+	noDivWorld.addOrganism(std::move(noDivOrg));
+	Organism* noDiv = noDivWorld.getOrganisms().back().get();
+	for (int i = 0; i < 3; ++i) {
+		noDivWorld.update(dt);
+	}
+	check(noDiv->getCellCount() == 1 && noDivWorld.getStats().cellDivisions == 0,
+		"division: probability 0 never divides");
+
+	// Energy floor: a cell below MIN_DIVISION_CELL_ENERGY cannot divide.
+	World poorWorld(800.0f, 800.0f);
+	poorWorld.reset(23u);
+	auto poorOrg = std::make_unique<Organism>(Vec2(400.0f, 400.0f), 0.0f,
+		makeDivisionGenome(1.0f, 0.0f, 80.0f));
+	poorOrg->getCells()[0]->setEnergy(10.0f);
+	poorWorld.addOrganism(std::move(poorOrg));
+	Organism* poorAgg = poorWorld.getOrganisms().back().get();
+	for (int i = 0; i < 3; ++i) {
+		poorWorld.update(dt);
+	}
+	check(poorAgg->getCellCount() == 1, "division: energy floor blocks division");
+
+	// Cost gate: divisionCost exceeding total energy aborts the division.
+	// Call performDivision directly — update() would also reproduce and burn
+	// REPRODUCTION_COST, masking the check.
+	World costWorld(800.0f, 800.0f);
+	costWorld.reset(24u);
+	auto costOrg = std::make_unique<Organism>(Vec2(400.0f, 400.0f), 0.0f,
+		makeDivisionGenome(1.0f, 200.0f, 80.0f));
+	costOrg->getCells()[0]->setEnergy(90.0f);
+	costWorld.addOrganism(std::move(costOrg));
+	Organism* costAgg = costWorld.getOrganisms().back().get();
+	const float costEnergyBefore = costAgg->getTotalEnergy();
+	check(!costAgg->performDivision(0, costWorld) && costAgg->getCellCount() == 1 &&
+		std::fabs(costAgg->getTotalEnergy() - costEnergyBefore) < 0.001f &&
+		costAgg->getGenome().cellTraits.size() == 1,
+		"division: unaffordable divisionCost aborts without spending");
+
+	// Cap: an organism at MAX_CELL_COUNT cannot add more cells.
+	World capWorld(800.0f, 800.0f);
+	capWorld.reset(25u);
+	auto capOrg = std::make_unique<Organism>(Vec2(400.0f, 400.0f), 0.0f,
+		makeDivisionGenome(1.0f, 0.0f, 80.0f, MulticellConfig::MAX_CELL_COUNT));
+	for (auto& cell : capOrg->getCells()) {
+		cell->setEnergy(90.0f);
+	}
+	capWorld.addOrganism(std::move(capOrg));
+	Organism* capped = capWorld.getOrganisms().back().get();
+	capWorld.update(dt);
+	check(capped->getCellCount() == MulticellConfig::MAX_CELL_COUNT,
+		"division: MAX_CELL_COUNT cap blocks further division");
 }
 
 void testSimulationFixedStep() {
@@ -892,6 +1272,9 @@ int runAll() {
 	testMotorLocomotion();
 	testProducerEnergy();
 	testEnergyAccounting();
+	testBondAdhesion();
+	testBondDynamics();
+	testCellDivision();
 	testSimulationFixedStep();
 	std::cout << "===============================\n";
 	if (failures == 0) {

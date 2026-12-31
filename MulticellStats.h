@@ -20,6 +20,18 @@ struct MulticellStats {
 	float avgCellsPerOrganism = 0.0f;
 	int maxCellsPerOrganism = 0;
 
+	// Phase 4 adhesion stats.
+	int totalBondCount = 0;
+	float avgBondStretch = 0.0f;
+	float maxBondStretch = 0.0f;   // largest smoothed stretch this snapshot
+	int detachments = 0;          // cumulative bond breaks this run
+	int stressDetachments = 0;    // subset of detachments caused by stretch > threshold
+	int starvationDetachments = 0;// subset of detachments caused by a zero-energy cell
+	int cellDivisions = 0;        // cumulative cell divisions this run
+	float avgAdhesionStrength = 0.0f; // mean bond.strength — adhesion adoption
+	float energyAdhesion = 0.0f;  // last-interval adhesion upkeep flux
+	float avgCellOffset = 0.0f;   // mean |dynamicOffset| — deformation magnitude
+
 	float avgConsumerPct = 0.0f;
 	float avgMotorPct = 0.0f;
 	float avgProducerPct = 0.0f;

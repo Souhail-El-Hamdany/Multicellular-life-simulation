@@ -37,6 +37,13 @@ private:
 
 	int births = 0;
 	int deaths = 0;
+	int detachments = 0; // cumulative bond breaks this run
+	int stressDetachments = 0;    // bond breaks where smoothed stretch exceeded the threshold
+	int starvationDetachments = 0; // bond breaks where a bonded cell sat at zero energy
+	int divisions = 0; // cumulative cell divisions this run
+
+	uint64_t nextCellId = 1;
+	uint32_t nextOrganismId = 1;
 
 	float lightLevel = MulticellConfig::LIGHT_LEVEL;
 	LightMode lightMode = LightMode::RadialCenter;
@@ -45,8 +52,10 @@ private:
 	float energyProduced = 0.0f;
 	float energyConsumed = 0.0f;
 	float energyMetabolized = 0.0f;
+	float energyAdhesion = 0.0f;
 
 	void processQueues();
+	void stampOrganismIds(Organism* organism);
 
 public:
 	World(float width, float height);
@@ -79,13 +88,28 @@ public:
 	LightMode getLightMode() const { return lightMode; }
 	void setLightMode(LightMode mode) { lightMode = mode; }
 
+	uint64_t allocateCellId() { return nextCellId++; }
+	uint32_t allocateOrganismId() { return nextOrganismId++; }
+	void addDetachment(bool stressBreak) {
+		++detachments;
+		if (stressBreak) {
+			++stressDetachments;
+		}
+		else {
+			++starvationDetachments;
+		}
+	}
+	void addDivision() { ++divisions; }
+
 	void addEnergyProduced(float amount) { energyProduced += std::max(0.0f, amount); }
 	void addEnergyConsumed(float amount) { energyConsumed += std::max(0.0f, amount); }
 	void addEnergyMetabolized(float amount) { energyMetabolized += std::max(0.0f, amount); }
-	void resetEnergyFlux() { energyProduced = energyConsumed = energyMetabolized = 0.0f; }
+	void addEnergyAdhesion(float amount) { energyAdhesion += std::max(0.0f, amount); }
+	void resetEnergyFlux() { energyProduced = energyConsumed = energyMetabolized = energyAdhesion = 0.0f; }
 	float getEnergyProduced() const { return energyProduced; }
 	float getEnergyConsumed() const { return energyConsumed; }
 	float getEnergyMetabolized() const { return energyMetabolized; }
+	float getEnergyAdhesion() const { return energyAdhesion; }
 
 	const std::vector<std::unique_ptr<Organism>>& getOrganisms() const { return organisms; }
 	const std::vector<std::unique_ptr<Food>>& getFoods() const { return foods; }

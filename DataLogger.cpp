@@ -5,7 +5,8 @@ const char* DataLogger::header() {
 		"avg_consumer_pct,stddev_consumer_pct,avg_motor_pct,stddev_motor_pct,avg_producer_pct,stddev_producer_pct,"
 		"avg_sensor_pct,stddev_sensor_pct,avg_storage_pct,stddev_storage_pct,"
 		"avg_radius,stddev_radius,avg_sense_range,stddev_sense_range,avg_metabolism_rate,stddev_metabolism_rate,avg_genome_cells,"
-		"energy_produced,energy_consumed,energy_metabolized,genome_diversity,mutation_rate\n";
+		"energy_produced,energy_consumed,energy_metabolized,genome_diversity,mutation_rate,"
+		"total_bonds,avg_bond_stretch,max_bond_stretch,detachments,stress_detachments,starvation_detachments,cell_divisions,avg_adhesion_strength,energy_adhesion,avg_cell_offset\n";
 }
 
 void DataLogger::writeRow(std::ostream& out, const SimSnapshot& snapshot) {
@@ -42,7 +43,17 @@ void DataLogger::writeRow(std::ostream& out, const SimSnapshot& snapshot) {
 		<< snapshot.energyConsumed << ','
 		<< snapshot.energyMetabolized << ','
 		<< snapshot.genomeDiversity << ','
-		<< snapshot.mutationRate << '\n';
+		<< snapshot.mutationRate << ','
+		<< snapshot.totalBondCount << ','
+		<< snapshot.avgBondStretch << ','
+		<< snapshot.maxBondStretch << ','
+		<< snapshot.detachments << ','
+		<< snapshot.stressDetachments << ','
+		<< snapshot.starvationDetachments << ','
+		<< snapshot.cellDivisions << ','
+		<< snapshot.avgAdhesionStrength << ','
+		<< snapshot.energyAdhesion << ','
+		<< snapshot.avgCellOffset << '\n';
 }
 
 void DataLogger::open(const std::string& filename) {

@@ -77,3 +77,20 @@ Observations:
 - The only extinction is at rate 1.0 (seed 6, t≈85s, 23 births), an early collapse at small population size; births at rate 1.0 are ~9% below other conditions, consistent with a small mutation-load effect.
 - The "intermediate rate maximizes persistence" hypothesis is neither supported nor refuted: the environment is too benign for mutation rate to act as a survival variable. Discrimination requires harsher conditions (scarce food, weaker light) — deferred to Phase 9 experiment design.
 - Default `MUTATION_RATE = 0.25` remains reasonable.
+
+## Phase 4.3 — aggregate stability sweep
+
+15 conditions × 5 seeds × 600 sim-s covering adhesion strength/range,
+division rate, adhesion upkeep cost, and bond-break threshold. Full tables
+and interpretation: [Aggregate Stability Results](Aggregate-Stability-Results.md).
+
+Key observations:
+
+- Bonded aggregates are transient: `total_bonds` peaks mid-run then
+  collapses to ~0, while multi-cell organisms (held by polar anchors, not
+  bonds) persist at ~85–95% of the population.
+- Stress breaking never fires: `max_bond_stretch` = 0.000 in all 75 runs;
+  break thresholds 1.0 / 2.5 / 10⁶ produce bit-identical runs.
+- All counted detachments are starvation breaks, scaling with adhesion
+  upkeep cost (0 → 0.0, 0.3 → 42.4 per run); most bond loss is silent
+  stripping by dead-cell culling.

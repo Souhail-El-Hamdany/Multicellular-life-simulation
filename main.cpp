@@ -5,12 +5,19 @@
 #include <iostream>
 #include <random>
 #include <string>
+#include <vector>
 #include "Simulation.h"
 #include "Renderer.h"
 #include "SelfTest.h"
 #include "MulticellConfig.h"
 
 namespace {
+
+struct GeneRangeArg {
+	std::string name;
+	float min;
+	float max;
+};
 
 struct CliArgs {
 	bool headless = false;
@@ -23,6 +30,9 @@ struct CliArgs {
 	LightMode lightMode = LightMode::RadialCenter;
 	float lightLevel = -1.0f; // negative = keep world default
 	float mutationRate = -1.0f; // negative = keep config default
+	float adhesionCost = -1.0f; // negative = keep config default
+	float bondBreakThreshold = -1.0f; // negative = keep config default
+	std::vector<GeneRangeArg> geneRanges;
 };
 
 void printUsage(const char* argv0) {
@@ -37,7 +47,11 @@ void printUsage(const char* argv0) {
 		<< "  --csv PATH     output CSV path (default: next to the exe)\n"
 		<< "  --light-mode M  light distribution: uniform | radial | edge (default radial)\n"
 		<< "  --light-level F ambient light intensity (default " << MulticellConfig::LIGHT_LEVEL << ")\n"
-		<< "  --mutation-rate F per-gene mutation probability (default " << MulticellConfig::MUTATION_RATE << ")\n";
+		<< "  --mutation-rate F per-gene mutation probability (default " << MulticellConfig::MUTATION_RATE << ")\n"
+		<< "  --adhesion-cost F   bond upkeep energy rate (default " << MulticellConfig::ADHESION_MAINTENANCE_RATE << ")\n"
+		<< "  --bond-break-threshold F  smoothed-stretch break threshold (default " << MulticellConfig::BOND_BREAK_THRESHOLD << ")\n"
+		<< "  --gene-range NAME MIN MAX  founder randomization range for a gene;\n"
+		<< "                   NAME in {adhesion_strength, adhesion_range, division_probability}\n";
 }
 
 bool parseArgs(int argc, char* argv[], CliArgs& args) {
@@ -94,11 +108,57 @@ bool parseArgs(int argc, char* argv[], CliArgs& args) {
 			if (!value) return false;
 			args.mutationRate = std::strtof(value, nullptr);
 		}
+		else if (arg == "--adhesion-cost") {
+			const char* value = nextValue();
+			if (!value) return false;
+			args.adhesionCost = std::strtof(value, nullptr);
+		}
+		else if (arg == "--bond-break-threshold") {
+			const char* value = nextValue();
+			if (!value) return false;
+			args.bondBreakThreshold = std::strtof(value, nullptr);
+		}
+		else if (arg == "--gene-range") {
+			const char* name = nextValue();
+			const char* lo = nextValue();
+			const char* hi = nextValue();
+			if (!name || !lo || !hi) return false;
+			const std::string gene = name;
+			if (gene != "adhesion_strength" && gene != "adhesion_range" &&
+				gene != "division_probability") {
+				return false;
+			}
+			args.geneRanges.push_back({gene, std::strtof(lo, nullptr), std::strtof(hi, nullptr)});
+		}
 		else {
 			return false;
 		}
 	}
 	return args.ticks > 0;
+}
+
+// Must run before Simulation::startSim: founder genomes are randomized
+// inside populate(), so gene-range overrides have to be in place first.
+void applyExperimentArgs(const CliArgs& args) {
+	for (const GeneRangeArg& range : args.geneRanges) {
+		size_t geneIndex;
+		if (range.name == "adhesion_strength") {
+			geneIndex = static_cast<size_t>(TraitId::AdhesionStrength);
+		}
+		else if (range.name == "adhesion_range") {
+			geneIndex = static_cast<size_t>(TraitId::AdhesionRange);
+		}
+		else {
+			geneIndex = static_cast<size_t>(TraitId::DivisionProbability);
+		}
+		setGeneRandomRange(geneIndex, range.min, range.max);
+	}
+	if (args.adhesionCost >= 0.0f) {
+		MulticellConfig::ADHESION_MAINTENANCE_RATE = std::max(0.0f, args.adhesionCost);
+	}
+	if (args.bondBreakThreshold >= 0.0f) {
+		MulticellConfig::BOND_BREAK_THRESHOLD = std::max(0.0f, args.bondBreakThreshold);
+	}
 }
 
 void applyEnvironmentArgs(Simulation& simulation, const CliArgs& args) {
@@ -113,6 +173,7 @@ void applyEnvironmentArgs(Simulation& simulation, const CliArgs& args) {
 
 int runHeadless(const CliArgs& args, unsigned int seed) {
 	Simulation simulation(1.0f, sf::Clock());
+	applyExperimentArgs(args);
 	simulation.startSim(seed, args.csvPath);
 	applyEnvironmentArgs(simulation, args);
 
@@ -164,6 +225,7 @@ int main(int argc, char* argv[]) {
 	Simulation simulation(1.0f, sf::Clock());
 	Renderer renderer(window, simulation);
 
+	applyExperimentArgs(args);
 	simulation.startSim(seed, args.csvPath);
 	applyEnvironmentArgs(simulation, args);
 	while (window.isOpen()) {
@@ -192,6 +254,9 @@ int main(int argc, char* argv[]) {
 					seed = std::random_device{}();
 					std::cout << "Random seed: " << seed << "\n";
 					simulation.startSim(seed, args.csvPath);
+				}
+				if (keyEvent->code == sf::Keyboard::Key::B) {
+					renderer.toggleBondOverlay();
 				}
 			}
 		}

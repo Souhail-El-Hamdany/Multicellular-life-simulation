@@ -21,6 +21,12 @@ void World::reset(unsigned int newSeed) {
 	foodGrid.clear();
 	births = 0;
 	deaths = 0;
+	detachments = 0;
+	stressDetachments = 0;
+	starvationDetachments = 0;
+	divisions = 0;
+	nextCellId = 1;
+	nextOrganismId = 1;
 	resetEnergyFlux();
 	setSeed(newSeed);
 }
@@ -117,8 +123,22 @@ void World::handleBoundaries() { // toroidal
 	}
 }
 
+void World::stampOrganismIds(Organism* organism) {
+	if (!organism) {
+		return;
+	}
+	organism->setOrganismId(allocateOrganismId());
+	for (auto& cell : organism->getCells()) {
+		if (cell) {
+			cell->setCellId(allocateCellId());
+			cell->setOrganismId(organism->getOrganismId());
+		}
+	}
+}
+
 void World::addOrganism(std::unique_ptr<Organism> organism) {
 	if (organism) {
+		stampOrganismIds(organism.get());
 		organisms.push_back(std::move(organism));
 	}
 }
@@ -145,6 +165,7 @@ void World::processQueues() {
 	int added = 0;
 	for (auto& organism : pendingAdditions) {
 		if (organism) {
+			stampOrganismIds(organism.get());
 			organisms.push_back(std::move(organism));
 			++added;
 		}
@@ -180,9 +201,14 @@ MulticellStats World::getStats() const {
 	MulticellStats stats;
 	stats.births = births;
 	stats.deaths = deaths;
+	stats.detachments = detachments;
+	stats.stressDetachments = stressDetachments;
+	stats.starvationDetachments = starvationDetachments;
+	stats.cellDivisions = divisions;
 	stats.energyProduced = energyProduced;
 	stats.energyConsumed = energyConsumed;
 	stats.energyMetabolized = energyMetabolized;
+	stats.energyAdhesion = energyAdhesion;
 	for (const auto& food : foods) {
 		if (food && food->isAlive()) {
 			++stats.foodCount;
@@ -201,6 +227,11 @@ MulticellStats World::getStats() const {
 	float senseRangeSum = 0.0f, senseRangeSq = 0.0f;
 	float metabolismSum = 0.0f, metabolismSq = 0.0f;
 	float genomeCellsSum = 0.0f;
+	int bondEntryCount = 0;
+	float bondStretchSum = 0.0f;
+	float bondStretchMax = 0.0f;
+	float bondStrengthSum = 0.0f;
+	float cellOffsetSum = 0.0f;
 	std::vector<std::vector<float>> genomeTraitVectors;
 
 	for (const auto& organism : organisms) {
@@ -237,6 +268,13 @@ MulticellStats World::getStats() const {
 				radiusSum += traits.radius; radiusSq += traits.radius * traits.radius;
 				senseRangeSum += traits.senseRange; senseRangeSq += traits.senseRange * traits.senseRange;
 				metabolismSum += traits.metabolismRate; metabolismSq += traits.metabolismRate * traits.metabolismRate;
+				for (const Bond& bond : cell->getBonds()) {
+					++bondEntryCount;
+					bondStretchSum += bond.stretch;
+					bondStretchMax = std::max(bondStretchMax, bond.stretch);
+					bondStrengthSum += bond.strength;
+				}
+				cellOffsetSum += cell->getDynamicOffset().length();
 			}
 		}
 	}
@@ -248,6 +286,7 @@ MulticellStats World::getStats() const {
 	}
 	if (stats.totalCellCount > 0) {
 		stats.avgCellEnergy = totalCellEnergy / static_cast<float>(stats.totalCellCount);
+		stats.avgCellOffset = cellOffsetSum / static_cast<float>(stats.totalCellCount);
 
 		const float n = static_cast<float>(stats.totalCellCount);
 		auto fillTraitStats = [n](float sum, float sq, float& avg, float& stdDev) {
@@ -262,6 +301,14 @@ MulticellStats World::getStats() const {
 		fillTraitStats(radiusSum, radiusSq, stats.avgRadius, stats.stdDevRadius);
 		fillTraitStats(senseRangeSum, senseRangeSq, stats.avgSenseRange, stats.stdDevSenseRange);
 		fillTraitStats(metabolismSum, metabolismSq, stats.avgMetabolismRate, stats.stdDevMetabolismRate);
+	}
+
+	// Bonds are stored symmetrically, so each unique bond appears twice.
+	stats.totalBondCount = bondEntryCount / 2;
+	if (bondEntryCount > 0) {
+		stats.avgBondStretch = bondStretchSum / static_cast<float>(bondEntryCount);
+		stats.maxBondStretch = bondStretchMax;
+		stats.avgAdhesionStrength = bondStrengthSum / static_cast<float>(bondEntryCount);
 	}
 
 	// Genome diversity: mean pairwise Euclidean distance over normalized

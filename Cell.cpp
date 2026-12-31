@@ -10,7 +10,8 @@ Cell::Cell(Vec2 localOffset, const CellTraits& traits)
 	, traits(traits)
 	, heading(0.0f)
 	, energy(MulticellConfig::INITIAL_CELL_ENERGY)
-	, alive(true) {
+	, alive(true)
+	, mass(traits.radius * traits.radius) {
 	halfFOVcos = std::cos(traits.FOV * 0.5f);
 }
 
@@ -32,6 +33,14 @@ float Cell::consumeFood(Food* food, float maxEnergy) {
 		food->die();
 	}
 	return taken;
+}
+
+float Cell::calculateBondsCost(float deltaTime) {
+	float totalCost = 0.0f;
+	for (const Bond& bond : bonds) {
+		totalCost += bond.strength;
+	}
+	return totalCost * deltaTime * MulticellConfig::ADHESION_MAINTENANCE_RATE;
 }
 
 float Cell::metabolize(float deltaTime) {
@@ -107,4 +116,8 @@ float Cell::produceEnergy(float deltaTime, float lightLevel) {
 	const float produced = traits.producerPct * deltaTime * lightLevel * traits.radius * traits.radius
 		* MulticellConfig::PRODUCER_ENERGY_PER_LIGHT_UNIT / 100.0f;
 	return gainEnergy(produced, MulticellConfig::CELL_MAX_ENERGY);
+}
+
+void Cell::addBond(Bond bond) {
+	bonds.push_back(bond);
 }

@@ -6,6 +6,7 @@
 #include <SFML/Graphics.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -28,51 +29,53 @@ namespace {
 		}
 	}
 
-	constexpr int CONE_SEGMENTS = 16;
-
-	void appendCone(sf::VertexArray& array, Vec2 center, float heading,
-		float fov, float range, sf::Color color) {
-		const float angle = std::clamp(fov, 0.0f, 2.0f * PI);
-		const float halfAngle = angle * 0.5f;
-		const sf::Vector2f sfCenter{ center.x, center.y };
-		for (int i = 0; i < CONE_SEGMENTS; ++i) {
-			const float angle0 = heading - halfAngle + angle * static_cast<float>(i) / CONE_SEGMENTS;
-			const float angle1 = heading - halfAngle + angle * static_cast<float>(i + 1) / CONE_SEGMENTS;
-			const sf::Vertex vertices[3] = {
-				sf::Vertex{ sfCenter, color },
-				sf::Vertex{ { sfCenter.x + range * std::cos(angle0), sfCenter.y + range * std::sin(angle0) }, color },
-				sf::Vertex{ { sfCenter.x + range * std::cos(angle1), sfCenter.y + range * std::sin(angle1) }, color }
-			};
-			for (const auto& vertex : vertices) {
-				array.append(vertex);
-			}
-		}
+	// Bonds are intra-organism but cell positions are world-space; near the
+	// toroidal seam the shortest path wraps, so draw the wrapped segment.
+	void appendBondLine(sf::VertexArray& array, Vec2 a, Vec2 b,
+		sf::Color color, float width, float height) {
+		Vec2 delta = b - a;
+		if (delta.x > width * 0.5f) delta.x -= width;
+		else if (delta.x < -width * 0.5f) delta.x += width;
+		if (delta.y > height * 0.5f) delta.y -= height;
+		else if (delta.y < -height * 0.5f) delta.y += height;
+		const Vec2 wrapped = a + delta;
+		array.append(sf::Vertex{ { a.x, a.y }, color });
+		array.append(sf::Vertex{ { wrapped.x, wrapped.y }, color });
 	}
 
-	// The world is toroidal and sensing uses toroidalDelta, so a cone near an
-	// edge must also be drawn on the opposite side to match what is detected.
-	void appendWrappedCone(sf::VertexArray& array, Vec2 center, float heading,
-		float fov, float range, sf::Color color, float width, float height) {
-		std::vector<float> offsetsX{ 0.0f };
-		std::vector<float> offsetsY{ 0.0f };
-		if (center.x < range) {
-			offsetsX.push_back(width);
+	// Cell fill = weighted blend of per-ability colors. The ability
+	// percentages are normalized to 100 by develop(), so the result is a
+	// convex mix: a pure consumer is green, a motor/sensor blend shows both.
+	sf::Color abilityColor(const CellTraits& traits) {
+		struct AbilityColor {
+			int r, g, b;
+			float CellTraits::*pct;
+		};
+		static const AbilityColor palette[] = {
+			{ 90, 220, 90, &CellTraits::consumerPct },   // consumer: green
+			{ 255, 200, 60, &CellTraits::producerPct },  // producer: gold
+			{ 90, 140, 255, &CellTraits::storagePct },   // storage: blue
+			{ 90, 220, 220, &CellTraits::sensorPct },    // sensor: cyan
+			{ 235, 90, 130, &CellTraits::motorPct },     // motor: pink
+		};
+		float r = 0.0f, g = 0.0f, b = 0.0f, total = 0.0f;
+		for (const auto& entry : palette) {
+			const float pct = traits.*(entry.pct);
+			total += pct;
+			r += static_cast<float>(entry.r) * pct;
+			g += static_cast<float>(entry.g) * pct;
+			b += static_cast<float>(entry.b) * pct;
 		}
-		if (center.x > width - range) {
-			offsetsX.push_back(-width);
+		if (total <= 0.0f) {
+			return sf::Color(140, 140, 140);
 		}
-		if (center.y < range) {
-			offsetsY.push_back(height);
-		}
-		if (center.y > height - range) {
-			offsetsY.push_back(-height);
-		}
-		for (const float dx : offsetsX) {
-			for (const float dy : offsetsY) {
-				appendCone(array, Vec2(center.x + dx, center.y + dy), heading, fov, range, color);
-			}
-		}
+		const float inv = 1.0f / total;
+		return sf::Color(
+			static_cast<std::uint8_t>(std::clamp(r * inv, 0.0f, 255.0f)),
+			static_cast<std::uint8_t>(std::clamp(g * inv, 0.0f, 255.0f)),
+			static_cast<std::uint8_t>(std::clamp(b * inv, 0.0f, 255.0f)));
 	}
+
 }
 
 Renderer::Renderer(sf::RenderWindow& window, Simulation& simulation)
@@ -85,7 +88,8 @@ Renderer::Renderer(sf::RenderWindow& window, Simulation& simulation)
 	organismCenters.setPrimitiveType(sf::PrimitiveType::Triangles);
 	cells.setPrimitiveType(sf::PrimitiveType::Triangles);
 	foods.setPrimitiveType(sf::PrimitiveType::Triangles);
-	visionCones.setPrimitiveType(sf::PrimitiveType::Triangles);
+	bonds.setPrimitiveType(sf::PrimitiveType::Lines);
+	deformedMarkers.setPrimitiveType(sf::PrimitiveType::Triangles);
 }
 
 void Renderer::render() {
@@ -94,7 +98,8 @@ void Renderer::render() {
 	organismCenters.clear();
 	cells.clear();
 	foods.clear();
-	visionCones.clear();
+	bonds.clear();
+	deformedMarkers.clear();
 
 	for (const auto& food : simulation.getWorld().getFoods()) {
 		if (food && food->isAlive()) {
@@ -107,25 +112,60 @@ void Renderer::render() {
 		if (!organism->isAlive()) {
 			continue;
 		}
-		appendCircle(organismCenters, organism->getPosition(), 5.0f,
-			sf::Color(255, 255, 255, 70));
+		// Body-plan origin marker: only meaningful for aggregates; for a
+		// single offset cell it just looks like a stray dot.
+		if (organism->getAliveCellCount() > 1) {
+			appendCircle(organismCenters, organism->getPosition(), 3.0f,
+				sf::Color(255, 255, 255, 60));
+		}
 		for (const auto& cell : organism->getCells()) {
 			if (cell->isAlive()) {
 				const CellTraits& traits = cell->getTraits();
-				if (traits.sensorPct > 1.0f) {
-					appendWrappedCone(visionCones, cell->getPosition(), cell->getHeading(),
-						traits.FOV, traits.senseRange, sf::Color(90, 170, 255, 45),
-						simulation.getWorld().getWidth(), simulation.getWorld().getHeight());
-				}
 				appendCircle(cells, cell->getPosition(), cell->getRadius(),
-					sf::Color(120, 220, 120));
+					abilityColor(traits));
+			}
+		}
+
+		const Vec2 orgPos = organism->getPosition();
+		const float orientation = organism->getOrientation();
+		for (const auto& cell : organism->getCells()) {
+			if (!cell->isAlive()) {
+				continue;
+			}
+			// Anchor marker when the cell is visibly deformed from its slot.
+			if (showBondOverlay && cell->getDynamicOffset().length() > 0.5f) {
+				const Vec2 anchor = orgPos + polarToCartesian(cell->getPolarCoords(), orientation);
+				appendCircle(deformedMarkers, anchor, 1.5f, sf::Color(255, 180, 60, 220));
+			}
+			for (const Bond& bond : cell->getBonds()) {
+				if (bond.otherCellId < cell->getCellId()) {
+					continue; // draw each pair once
+				}
+				const Cell* other = nullptr;
+				for (const auto& candidate : organism->getCells()) {
+					if (candidate && candidate->getCellId() == bond.otherCellId) {
+						other = candidate.get();
+						break;
+					}
+				}
+				if (!other || !other->isAlive()) {
+					continue;
+				}
+				const Vec2 a = cell->getPosition();
+				const Vec2 b = other->getPosition();
+				const sf::Color bondColor(120, 200, 255, 180);
+				appendBondLine(bonds, a, b, bondColor,
+					simulation.getWorld().getWidth(), simulation.getWorld().getHeight());
 			}
 		}
 	}
 
-	window.draw(visionCones);
 	window.draw(foods);
 	window.draw(organismCenters);
+	window.draw(bonds);
+	if (showBondOverlay) {
+		window.draw(deformedMarkers);
+	}
 	window.draw(cells);
 
 	updateStats();

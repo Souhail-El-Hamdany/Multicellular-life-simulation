@@ -47,6 +47,16 @@ void Simulation::stepFixed() {
 		snapshot.avgCellEnergy = stats.avgCellEnergy;
 		snapshot.avgCellsPerOrganism = stats.avgCellsPerOrganism;
 		snapshot.maxCellsPerOrganism = stats.maxCellsPerOrganism;
+		snapshot.totalBondCount = stats.totalBondCount;
+		snapshot.avgBondStretch = stats.avgBondStretch;
+		snapshot.maxBondStretch = stats.maxBondStretch;
+		snapshot.detachments = stats.detachments;
+		snapshot.stressDetachments = stats.stressDetachments;
+		snapshot.starvationDetachments = stats.starvationDetachments;
+		snapshot.cellDivisions = stats.cellDivisions;
+		snapshot.avgAdhesionStrength = stats.avgAdhesionStrength;
+		snapshot.energyAdhesion = stats.energyAdhesion;
+		snapshot.avgCellOffset = stats.avgCellOffset;
 		snapshot.avgConsumerPct = stats.avgConsumerPct;
 		snapshot.avgMotorPct = stats.avgMotorPct;
 		snapshot.avgProducerPct = stats.avgProducerPct;

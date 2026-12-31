@@ -2,6 +2,7 @@
 
 #include <SFML/Graphics.hpp>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "Cell.h"
@@ -13,6 +14,8 @@ class World;
 
 class Organism {
 private:
+	uint32_t organismId = 0; // assigned by World on addition
+
 	std::vector<std::unique_ptr<Cell>> cells;
 	Vec2 position;
 	float orientation;
@@ -23,6 +26,7 @@ private:
 	float reproductionCooldown = 0.0f;
 	Vec2 wanderDirection{ 1.0f, 0.0f };
 	float wanderTimer = 0.0f;
+	float divisionCooldown = 0.0f;
 
 	void syncCellPositions();
 	template<typename Func>
@@ -30,7 +34,9 @@ private:
 	void wander(float deltaTime, World& world);
 	void metabolize(float deltaTime, World& world);
 	void applyMotorForce(float deltaTime, Vec2 desiredDirection, float maxSpeed);
-
+	void internalDynamics(float deltaTime);
+	bool tryDivideCell(size_t cellIndex, World& world);
+	
 public:
 	Organism(Vec2 position = Vec2(0.0f, 0.0f), float orientation = 0.0f, const Genome& genome = Genome(), Vec2 cellOffset = Vec2(0.0f, 0.0f));
 
@@ -40,6 +46,9 @@ public:
 	const std::vector<std::unique_ptr<Cell>>& getCells() const { return cells; }
 	size_t getCellCount() const { return cells.size(); }
 	size_t getAliveCellCount() const;
+	std::unordered_map<uint64_t, size_t> buildCellIndexById() const;
+	void cullDeadCells();
+	void breakStressBonds(World& world);
 
 	Vec2 getPosition() const { return position; }
 	void setPosition(Vec2 newPosition);
@@ -50,6 +59,9 @@ public:
 
 	float getAge() const { return age; }
 	void setAge(float newAge) { age = newAge; }
+
+	uint32_t getOrganismId() const { return organismId; }
+	void setOrganismId(uint32_t id) { organismId = id; }
 
 	bool isAlive() const { return alive; }
 	void die();
@@ -65,4 +77,9 @@ public:
 	bool canReproduce() const;
 	void createOffspring(World& world);
 
+	Cell& getCell(size_t index) { return *cells[index]; }
+	const Cell& getCell(size_t index) const { return *cells[index]; }
+
+	bool performDivision(size_t cellIndex, World& world);
+	void createBond(Cell* cell1, Cell* cell2, float strength, float restLength);
 };

@@ -17,6 +17,15 @@ struct CellTraits {
     float senseRange = 120.0f;
     float FOV = 2.0f * 3.14159f; // 360 degrees in radians
     float metabolismRate = 0.5f;
+
+    // Phase 4 adhesion/division genes (not part of the ability mix).
+    float adhesionStrength = 0.0f;   // 0-100, bond strength at creation
+    float adhesionRange = 1.0f;      // rest-length scale for new bonds
+    float divisionProbability = 0.0f; // 0-1 per-tick division gate
+    float divisionCost = 0.0f;       // energy units paid on division
+
+    void mutate(std::mt19937& rng, float mutationRate);
+    void normalizeSlot();
 };
 
 class Genome {
@@ -41,10 +50,11 @@ public:
    // Undefined if cellTraits is empty — the constructor guarantees >= 1 slot.
    CellTraits& primaryTraits() { return cellTraits.front(); }
    const CellTraits& primaryTraits() const { return cellTraits.front(); }
-
-private:
-    static void normalizeSlot(CellTraits& slot);
 };
+
+// Overrides the founder randomization range [randomMin, randomMax] for the
+// gene at geneIndex (TraitId order, clamped to trait bounds). Experiment use.
+void setGeneRandomRange(size_t geneIndex, float randomMin, float randomMax);
 
 enum class TraitId : uint8_t {
     Radius,
@@ -55,12 +65,17 @@ enum class TraitId : uint8_t {
     MotorPct,
     SenseRange,
     MetabolismRate,
+    AdhesionStrength,
+    AdhesionRange,
+    DivisionProbability,
+    DivisionCost,
     Count
 };
 
 enum class GeneGroup : uint8_t {
     None,
-    AbilityPct
+    AbilityPct,
+    Adhesion
 };
 
 struct GeneSpec {

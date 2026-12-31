@@ -60,7 +60,7 @@ Current biological scope is deliberately narrow:
 - CLI: `--light-mode uniform|radial|edge` and `--light-level F` for headless and interactive runs.
 - Metabolism drains cell energy every tick at the cell's trait rate; production is applied before the burn so producers can fund their own metabolism. Organisms die from starvation at zero energy or from `MAX_AGE_SECONDS`.
 - Reproduction is seed-deterministic asexual reproduction with mutation: the child inherits a mutated copy of the parent's `Genome`, pays nothing itself, and the parent pays `REPRODUCTION_COST`.
-- Motor propulsion is centripetal: motor cells push toward the organism center and the organism recoils along the vector sum of motor-cell offsets. The body rotates at a limited turn rate so net thrust points at the target; symmetric motor layouts cancel out, and speed scales with net thrust. Wander headings persist for a randomized interval instead of re-rolling every tick. There is no adhesion, differentiation, or light/producer mechanics yet.
+- Motor propulsion is centripetal: motor cells push toward the organism center and the organism recoils along the vector sum of motor-cell offsets. The body rotates at a limited turn rate so net thrust points at the target; symmetric motor layouts cancel out, and speed scales with net thrust. Wander headings persist for a randomized interval instead of re-rolling every tick. Phase 4 adds cell division with consensual bond formation and bond spring/repulsion/anchor dynamics; differentiation is not implemented yet.
 
 ## Project layout
 
@@ -129,6 +129,9 @@ Useful CLI options:
 - `--light-mode uniform|radial|edge` — light distribution (default `radial`).
 - `--light-level F` — ambient light intensity override.
 - `--mutation-rate F` — per-gene mutation probability override (clamped to [0,1]).
+- `--adhesion-cost F` — bond upkeep energy rate override (`ADHESION_MAINTENANCE_RATE`).
+- `--bond-break-threshold F` — smoothed-stretch bond break threshold override.
+- `--gene-range NAME MIN MAX` — founder randomization range override for `adhesion_strength`, `adhesion_range`, or `division_probability` (repeatable; clamped to trait bounds). Used by the Phase 4.3 aggregate-stability sweep (`experiments/aggregate_stability/`).
 
 CSV columns currently logged:
 
@@ -141,7 +144,10 @@ avg_storage_pct, stddev_storage_pct,
 avg_radius, stddev_radius, avg_sense_range, stddev_sense_range,
 avg_metabolism_rate, stddev_metabolism_rate, avg_genome_cells,
 energy_produced, energy_consumed, energy_metabolized,
-genome_diversity, mutation_rate
+genome_diversity, mutation_rate,
+total_bonds, avg_bond_stretch, max_bond_stretch,
+detachments, stress_detachments, starvation_detachments,
+cell_divisions, avg_adhesion_strength, energy_adhesion, avg_cell_offset
 ```
 
 ## Roadmap
@@ -151,7 +157,7 @@ The implementation is organized into research phases. Each phase should establis
 - Phase 1 — Unicellular baseline: food, movement, metabolism, mortality, asexual reproduction, heritable traits, mutation, trait statistics, and a 10-seed baseline experiment are done; parameter tuning continues.
 - Phase 2 — Environmental energy sources: complete. Light distribution modes (2.1/2.2) and energy accounting (2.3) are done; see experiment results below.
 - Phase 3 — Genetic architecture: gene-table genome with per-slot cell blueprints, `develop()` phenotype seam, configurable mutation rate, genome diversity stats, and a mutation-rate sweep are done; see experiment results below.
-- Phase 4 — Cell division and adhesion: cellular aggregates, attachment rules, stability.
+- Phase 4 — Cell division and adhesion: division, consensual bond formation, spring/repulsion/anchor dynamics, and a 15-condition aggregate-stability sweep are done; bonds proved transient (stress-break rule unreachable, all counted detachments are starvation-driven) — see experiment results below. Step 4 (budding/fragmentation) is next.
 - Phase 5 — Energy storage and cooperation: storage cells and energy transfer.
 - Phase 6 — Sensor cells: directional FOV/range sensing integrated with spatial queries.
 - Phase 7 — Motor cells and organism movement: centripetal motor-force model, translation/rotation, internal vs external forces.
@@ -255,6 +261,18 @@ Observations (not conclusions):
 - **The only extinction is at rate 1.0** (seed 6, t≈85s, only 23 births) — an early-collapse event while the population was still small, plausibly founder bad luck rather than mutation load, but it is the only regime showing any cost. Births at rate 1.0 are ~9% below the other conditions, consistent with a small mutation-load effect on reproduction.
 - **The "intermediate rate maximizes persistence" hypothesis is neither supported nor refuted** — the current environment is too benign to make mutation rate a survival variable. Discriminating it requires harsher conditions (scarce food, weaker light, predation) where heritable variance actually trades off against error load. That is a Phase 9 experiment-design question.
 - Default `MUTATION_RATE = 0.25` remains reasonable: mid-range variance injection with no observed demographic cost.
+
+### Phase 4.3 experiment — aggregate stability sweep
+
+Setup: 15 conditions × 5 seeds × 36,000 ticks (600 sim-s), one variable per condition — adhesion-strength founder range (×0/×0.5/×2), adhesion-range founder range, division-probability founder range, adhesion upkeep cost, and bond-break threshold. New runtime knobs: `--gene-range NAME MIN MAX`, `--adhesion-cost F`, `--bond-break-threshold F`. New CSV columns: `max_bond_stretch`, `stress_detachments`, `starvation_detachments`. Full protocol, tables, and interpretation: [wiki/Phase4-Step3-Aggregate-Stability.md](wiki/Phase4-Step3-Aggregate-Stability.md) and [wiki/Aggregate-Stability-Results.md](wiki/Aggregate-Stability-Results.md); runner/analyzer: `experiments/aggregate_stability/`.
+
+Observations (not conclusions):
+
+- **Bonded aggregates are transient.** `total_bonds` peaks mid-run (~70–420) then collapses to ≈0, while multi-cell organisms persist at ~85–95% of the population — held by polar body-plan anchors, not bonds.
+- **Stress breaking never fires.** `max_bond_stretch` = 0.000 in all 75 runs; thresholds 1.0/2.5/10⁶ give bit-identical runs. `BOND_BREAK_THRESHOLD` is dead code at current dynamics.
+- **All counted detachments are starvation breaks**, scaling monotonically with adhesion upkeep cost (0 → 0 detachment/run, 0.3 → 42.4). Most bond loss is silent stripping by dead-cell culling, not counted detachments.
+- Adhesion strength/range predict bond *formation* (peak bonds 73→324 and 167→417 across sweeps) but not persistence; division probability saturates above ~0.1 because energy/cap gates dominate.
+- Implication for Phase 5: persistent *physical* association is not yet present — energy-sharing designs must reckon with a mostly-empty bond graph and the unbonded multi-cell census.
 
 ## Experimental methodology
 

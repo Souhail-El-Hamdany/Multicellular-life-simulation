@@ -15,7 +15,9 @@ private:
 	sf::VertexArray organismCenters;
 	sf::VertexArray cells;
 	sf::VertexArray foods;
-	sf::VertexArray visionCones;
+	sf::VertexArray bonds;
+	sf::VertexArray deformedMarkers;
+	bool showBondOverlay = false;
 
 public:
 	Renderer(sf::RenderWindow& window, Simulation& simulation);
@@ -23,4 +25,5 @@ public:
 	void render();
 	void updateStats();
 	float FPS();
+	void toggleBondOverlay() { showBondOverlay = !showBondOverlay; }
 };

@@ -12,6 +12,8 @@ Multicellularity is a research goal, not an implemented starting condition. The 
 - [Genome and Cell Traits](Genome-and-Cell-Traits.md)
 - [Experimental Protocol](Experimental-Protocol.md)
 - [Baseline Results](Baseline-Results.md)
+- [Aggregate Stability Results (Phase 4.3)](Aggregate-Stability-Results.md)
+- [Phase 4 Step 3 Study Contract](Phase4-Step3-Aggregate-Stability.md)
 - [Roadmap](Roadmap.md)
 - [Contributing](Contributing.md)
 - [FAQ](FAQ.md)

@@ -22,6 +22,18 @@ struct SimSnapshot {
 	float avgCellsPerOrganism = 0.0f;
 	int maxCellsPerOrganism = 0;
 
+	// Phase 4 adhesion stats.
+	int totalBondCount = 0;
+	float avgBondStretch = 0.0f;
+	float maxBondStretch = 0.0f;
+	int detachments = 0;
+	int stressDetachments = 0;
+	int starvationDetachments = 0;
+	int cellDivisions = 0;
+	float avgAdhesionStrength = 0.0f;
+	float energyAdhesion = 0.0f;
+	float avgCellOffset = 0.0f;
+
 	float avgConsumerPct = 0.0f;
 	float avgMotorPct = 0.0f;
 	float avgProducerPct = 0.0f;
